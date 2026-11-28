@@ -139,8 +139,11 @@ struct Moment {
     //
     // `texture` is what AddImageQuad() takes, an ID3D11ShaderResourceView*, or null for a plain colour. `colour` is an
     // IM_COL32. The corners go round the quad in either direction, with uvs[i] at corners[i]; null uvs map the whole
-    // texture, (0,0) (1,0) (1,1) (0,1). Sampled as draw_list is, so uvs past 0..1 repeat the texture across the quad.
-    // A quad with a point that is not finite is dropped. Keep the texture alive until unsubscribe() returns.
+    // texture, (0,0) (1,0) (1,1) (0,1). Sampled wrapping, so uvs past 0..1 repeat the texture, and with mipmaps and
+    // anisotropic filtering: a texture of one level is drawn from a mipmapped copy made when first drawn. A texture to
+    // be changed after that must be dynamic, a render target or shared, which are drawn as themselves. From far off, a
+    // sprite sheet's images blend into their neighbours, as any mipmapped one does. A quad with a point that is not
+    // finite is dropped. Keep the texture alive until unsubscribe() returns.
     //
     // Null outside the world (BEFORE_WINDOWS on) and when there is no camera: use draw_list then.
     void (*world_quad)(const float corners[4][3], const float uvs[4][2], void* texture, uint32_t colour, HiddenBehind hidden_behind);
