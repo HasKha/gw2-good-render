@@ -4,30 +4,33 @@
 
 A [Nexus](https://raidcore.gg/Nexus) addon for Guild Wars 2 that lets other addons draw *inside* the game's frame.
 
-Nexus's render callback runs after the game has drawn everything. What an addon draws there covers the game's windows. 
-GW2 Good Render follows the game's frame instead, and calls the addons subscribed to it at six moments along the way. 
-An addon that draws at `MOMENT_BEFORE_WINDOWS` shows over the HUD and under every window. 
-An addon can also draw into the world before post-processing, with the scene's depth available.
+Nexus calls its render callback after the game has drawn everything. Anything drawn there covers the game's windows.
+GW2 Good Render follows the game's frame instead. It calls its subscribers at six moments along the way.
+An addon that draws at `MOMENT_BEFORE_WINDOWS` shows over the HUD and under every window.
+An addon can also draw into the world before post-processing, using the scene's depth.
 
-On its own it draws nothing. An addon that supports it draws at its moments while it is loaded, and draws as before
-when it is not. It can be loaded or unloaded at any time. Addons that use it switch at the next frame.
+On its own it draws nothing. While it is loaded, addons that support it draw at its moments. When it is not, they draw
+as before. You can load or unload it at any time. Addons switch at the next frame.
 
 ## Installing
 
 Download `GoodRender.dll` from [Releases](https://github.com/HasKha/gw2-good-render/releases) into your Nexus
-`addons` folder, then load it from Nexus's addon list.
+`addons` folder. Then load it from Nexus's addon list.
 
 ## For addon developers
 
-The whole contract is one header, [`include/good_render.h`](include/good_render.h). Add it as a dependency, then add `gw2-good-render/include` to your include path.
-What each field and call does is written beside it in the header.
+The whole contract is one header, [`include/good_render.h`](include/good_render.h). Add this repository as a
+dependency. Then add `gw2-good-render/include` to your include path.
+
+Check the header for details.
 
 ### Subscribing
 
-You must subscribe at load and unsubscribe at unload. If you don't unsubscribe, the service may call bad memory and cause a crash.
+You must subscribe at load and unsubscribe at unload. If you don't unsubscribe, the service may call bad memory and
+cause a crash.
 
-The service (goodrender.dll) does not need to be loaded first. Addons can be loaded in any order.
-Once the service is loaded, it will start firing callbacks at existing and new subscribers.
+The service (GoodRender.dll) does not need to be loaded first. Addons can be loaded in any order.
+Once the service loads, it calls every subscriber, whether they subscribed before it or after.
 
 ```cpp
 #include "good_render.h"
@@ -51,17 +54,13 @@ void AddonUnload() {
 }
 ```
 
-- **`open()`** returns no block only when Windows could not make the mapping. Treat that as the service not being
-  there.
-- **The order** decides who draws over whom. Subscribers are called in ascending order, so the highest draws last.
-  Use `0` unless you have a reason not to. Community Challenge Mode uses `1000`, so that its mechanics read over
-  everything else.
-- **`unsubscribe()`** returns once the callback cannot be called again, so the module can be freed right after. Never
-  call it from inside the callback: it would wait for its own call.
+- **The order** decides who draws over whom. Use `0` unless you have a reason not to. Community Challenge Mode uses
+  `1000` so its mechanics show over everything else.
+- **Read `unsubscribe()`'s comment** before you call it.
 
 ### In the callback
 
-The callback is called at every moment of every frame, so return early from the moments you don't use.
+The service calls your callback at every moment of every frame. Return early from the moments you don't use.
 
 ```cpp
 void OnMoment(const good_render::Moment* moment) {
@@ -72,15 +71,12 @@ void OnMoment(const good_render::Moment* moment) {
 }
 ```
 
-- It runs on the game's render thread, in the middle of the game's frame, with the game's targets bound on
-  `moment->context`. **Put back whatever you change on the context**: the game's next draw expects its own state.
-- Never write a target's alpha. In the world, the engine uses it as a per-pixel tag.
-- Everything in `Moment` is valid only for the call.
+Your callback runs on the game's render thread, in the middle of the game's frame. Read the comment on
+`Moment::context` before you touch it.
 
 ### Drawing ImGui
 
-`moment->draw_list` is an empty ImGui draw list, ready to draw into like Nexus's background list. The service draws it
-once your callback returns.
+Draw into `moment->draw_list` as you would into Nexus's background list. A few things differ. See `Moment::draw_list`.
 
 ```cpp
 bool DrawnInMoment = false;
@@ -94,25 +90,20 @@ void OnMoment(const good_render::Moment* moment) {
 }
 ```
 
-Positions are in the window's pixels, as in any ImGui list, at every moment. Clip rectangles and user callbacks are not
-honoured.
-
 ### Drawing in the world
 
-A draw list is flat: it draws over everything, so a shape behind a wall shows through it. At the world's moments,
-`moment->world_quad` and `moment->world_billboard` draw ImGui's textured quads at points in the world instead, in
-MumbleLink's metres, through the GPU. Each says what hides it, with no depth to handle on your side:
+A draw list is flat. It draws over everything. A shape behind a wall shows through it.
 
-- `HIDDEN_BEHIND_SCENE`: whatever solid the game drew in front of it, as the world itself is.
-- `HIDDEN_BEHIND_CHARACTERS`: only a character in front of it. It shows through walls and hills.
-- `HIDDEN_BEHIND_NOTHING`: nothing, as a draw list, but foreshortened.
+At the world's moments, `moment->world_quad` and `moment->world_billboard` draw textured quads at points in the world.
+Units: MumbleLink's metres. Their last argument, a `HiddenBehind`, picks what hides them: the whole scene, only
+characters, or nothing. You do not handle depth.
 
 ```cpp
 void OnMoment(const good_render::Moment* moment) {
     if (moment->moment != good_render::MOMENT_WORLD_FINISHED || !moment->world_quad) {
         return;
     }
-    // A strip on the ground from a to b: the four corners go round the quad, uvs[i] at corners[i].
+    // A strip on the ground from a to b.
     const float corners[4][3] = {{a.x - side.x, a.y, a.z - side.z}, {b.x - side.x, b.y, b.z - side.z},
                                  {b.x + side.x, b.y, b.z + side.z}, {a.x + side.x, a.y, a.z + side.z}};
     const float uvs[4][2] = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
@@ -121,15 +112,24 @@ void OnMoment(const good_render::Moment* moment) {
     // An icon facing the camera, one metre across, seen through walls.
     moment->world_billboard(iconPosition, 0.5f, 0.5f, iconTexture, IM_COL32_WHITE, good_render::HIDDEN_BEHIND_CHARACTERS);
 
-    // A label beside it, flat over the world, as before.
+    // A label beside it, flat over the world.
     moment->draw_list->AddText(labelPosition, IM_COL32_WHITE, "Label");
     DrawnInMoment = true;
 }
 ```
 
-The texture is what `AddImageQuad` takes, or null for a plain colour. The quads are drawn after your callback returns,
-in the order you called, and before `draw_list`. The two calls are null outside the world (`MOMENT_BEFORE_WINDOWS`
-on) and while there is no camera, so draw on `draw_list` then, or fall back to Nexus.
+When `world_quad` and `world_billboard` are null, draw on `draw_list`, or fall back to Nexus.
+
+To hide what you draw on `draw_list` behind the world, push the world point it stands for. It works at every moment.
+
+```cpp
+moment->push_depth(markerPosition, good_render::HIDDEN_BEHIND_SCENE);
+moment->draw_list->AddImage(markerIcon, iconMin, iconMax);
+moment->draw_list->AddText(labelPosition, IM_COL32_WHITE, "Marker");
+moment->pop_depth();
+```
+
+For anything else, [use your own shaders](docs/your_own_shaders.md).
 
 ### Falling back to Nexus
 
@@ -145,16 +145,15 @@ void AddonRender() {
 }
 ```
 
-All of a frame's moments come before its Present, so any frame the service did not reach still draws through Nexus,
-with no gap: a loading screen, the full map, or the service not loaded at all.
+A frame's moments all come before its Present. So a frame the service did not reach still draws through Nexus, with
+no gap. This covers loading screens, the full map, and the service not being loaded.
 
 ### The camera
 
-`moment->camera` is the camera the frame was drawn with, in MumbleLink's space (metres, y up).
+`moment->camera` is the camera the game drew the frame with.
 
-Use it instead of reading MumbleLink during the moment. The game draws a frame behind the game thread that writes
-MumbleLink, so a camera read then is one frame ahead of the world it would draw over, and shapes on the ground slip
-while zooming.
+Use it instead of the live MumbleLink. The live one may already be a frame ahead, so shapes on the ground slip while
+you zoom. For the rest of MumbleLink, read `moment->mumble_link`, a copy from the same frame.
 
 To place an ImGui point over the world:
 
@@ -170,43 +169,37 @@ bool ToScreen(const good_render::Camera& camera, const glm::vec3& world, ImVec2&
 }
 ```
 
-The matrices are column-major. `glm::make_mat4` and DirectXMath's `XMLoadFloat4x4` both take them as they are. The projection uses the scene's aspect, not
-the window's. Below the monitor's resolution the two differ, and the scene is stretched over the window. The
-projection's near and far planes are not the game's. To test against the game's depth, compare view depths:
-`clip.w` against `linear_depth * moment->z_far`.
+When the game renders below the monitor's resolution, it stretches the scene over the window. So `ToScreen` scales by
+the window's size. To test a point against the game's depth, see `Camera`.
 
 ### The moments
 
-In frame order. The header says what each one is drawn over and under.
+The service calls them in this order:
 
-| Moment | Use it for |
-|---|---|
-| `MOMENT_AFTER_OPAQUE` | geometry the game's ground telegraphs should paint over |
-| `MOMENT_AFTER_DECALS` | shapes on the ground, under water, particles and effects |
-| `MOMENT_SURFACE_END` | anything in the world that should go through post-processing |
-| `MOMENT_WORLD_FINISHED` | icons and shapes in the world, through `world_quad`: the finished world, before any UI |
-| `MOMENT_BEFORE_WINDOWS` | an overlay: over names and the HUD, under every window and the tooltip |
-| `MOMENT_UI_FINISHED` | over the game's whole UI, still under Nexus's and every addon's windows |
+- `MOMENT_AFTER_OPAQUE`: geometry the game's ground telegraphs should paint over.
+- `MOMENT_AFTER_DECALS`: shapes on the ground, under water, particles and effects.
+- `MOMENT_SURFACE_END`: anything in the world that should go through post-processing.
+- `MOMENT_WORLD_FINISHED`: icons and shapes in the world, through `world_quad`. The world is finished. The game has
+  drawn no UI yet.
+- `MOMENT_BEFORE_WINDOWS`: an overlay. Over names and the HUD, under every window and the tooltip.
+- `MOMENT_UI_FINISHED`: over the game's whole UI, under Nexus's and every addon's windows.
 
-Up to `MOMENT_WORLD_FINISHED`, what is bound is the scene. Resolution scaling can make it smaller than the window, and
-`pixels_per_window_pixel` says by how much. `mask` and `linear_depth` are the scene's at every moment. In the game's UI
-they are a different size from what is bound, so sample them by the screen's fraction there, not by pixel.
+Up to `MOMENT_WORLD_FINISHED`, the bound target is the scene. It can be smaller than the window. See `Moment::width`.
 
 ### How it works
 
-[docs/how_it_works.md](docs/how_it_works.md) covers the shared block, and why it is not a Nexus event.
+The service and its subscribers share a block of memory, not a Nexus event. See
+[docs/how_it_works.md](docs/how_it_works.md).
 
 ## Versions
 
 Releases are tagged `vMajor.Minor.Build`, the form Nexus's updater reads.
 
-Every addon shares one block, whatever header it was built against. Each subscriber's slot carries the
-`good_render::MOMENT_VERSION` of its header, and the service calls the versions it can hand its `Moment` to: its own,
-and older ones down to the oldest it still supports. Any MOMENT_VERSION that does not match the latest is to be considered
-deprecated and may be removed at any time.
+Every addon shares one block, whatever header it was built against. The service calls each subscriber with the
+`Moment` of that subscriber's `MOMENT_VERSION`. It serves its own version, and older ones down to the oldest it still
+supports.
 
-- **A subscriber the service does not serve is not called**, newer than the service or older than what it supports,
-  and draws through Nexus as it would without the service. `good_render::served(*block)` says whether yours is called
-  right now, for a message to your users.
-- **An older header is deprecated** once a newer one is out: build against the latest, since an older one stops being
-  served when `Moment` changes in a way it cannot follow.
+- **Build against the latest header.** Any older `MOMENT_VERSION` is deprecated and may stop being served at any time.
+- **The service skips subscribers it does not serve**: newer than the service, or older than the oldest it supports.
+  Those draw through Nexus, as without the service.
+- **`good_render::served(*block)` says whether the service calls you right now.** Use it to tell your users.

@@ -2,39 +2,38 @@
 
 ## Why not a Nexus event
 
-Nexus's `Events.Raise` calls every subscriber while it holds one recursive mutex, shared by every event of every addon
-(`Host/Events/EvtApi.cpp` in Nexus). Drawing inside it would hold up any other thread that raises any event, for as long
-as the drawing takes. That includes arcdps's combat events on the game's thread.
+Nexus's `Events.Raise` calls every subscriber while holding one recursive mutex (`Host/Events/EvtApi.cpp` in Nexus).
+Every event of every addon shares that mutex. Drawing inside it would block every other thread that raises an event
+until the drawing ends. That includes arcdps's combat events on the game's thread.
 
-So the subscribers are a table in shared memory, and the service calls each one directly, with no lock between them.
+So the subscribers are a table in shared memory. The service calls each one directly, with no lock.
 
 ## The block
 
-- **The block** is a named file mapping, `GW2GoodRender.v1.<pid>`, made zeroed by the first side to open it. Every
-  side opens it for itself, whichever loads first, and all zeroes is an empty block with no service, so nobody sets it
-  up. Its layout never changes: `v1` is the layout, and a new one would be a new name.
-  - It is not Nexus's DataLink. An addon's `DataLink.Share` makes the resource in Nexus's own memory, not a file
-    mapping (`Core/DataLink/DlApi.cpp`, called with `aIsPublic` false), so only addons loaded by Nexus reach it. One
-    side is not: Community Challenge Mode can also be loaded by arcdps, or as a `d3d11.dll` proxy, and coordinates
-    through the same block.
-  - That memory is also not zeroed (`new char[size]`), while the block depends on starting zeroed. `Share` returns
-    the same pointer to whoever asks, first or not, so a side cannot tell whether it is the one to clear it.
-- **A subscriber** claims a slot with an atomic compare-and-swap, and leaves an order, its header's
-  `MOMENT_VERSION` and a callback in it, the callback last.
-- **The service says which versions it calls**, in `oldest_served` and `newest_served`, and skips the slots of any
-  other. Both are zero while no service is loaded.
+- **The block** is a named file mapping, `GW2GoodRender.v1.<pid>`. The service and each subscriber open it, in any
+  order. The first to open it creates it, zeroed. All zeroes means no subscribers and no service, so nobody has to set
+  it up. `v1` names the layout, which never changes. A new layout would get a new name.
+  - It is not Nexus's DataLink. `DataLink.Share` allocates in Nexus's memory, not a file mapping
+    (`Core/DataLink/DlApi.cpp`, called with `aIsPublic` false). Only addons loaded by Nexus reach it. Community
+    Challenge Mode can also be loaded by arcdps, or as a `d3d11.dll` proxy, and uses the same block.
+  - DataLink's memory is also not zeroed (`new char[size]`). The block must start zeroed. `Share` returns the same
+    pointer to every caller, so no caller can tell whether it came first and should clear it.
+- **A subscriber claims a slot** with an atomic compare-and-swap, in `subscribe()`.
+- **The service publishes the versions it calls** in `oldest_served` and `newest_served`. It skips the slots of any
+  other version.
 - **The service counts each call into a slot before it reads the slot's callback.** So `unsubscribe()` can clear the
-  callback, then wait for the count to drop to zero, and the subscriber can unload as soon as it returns.
-- **The service never hands out a pointer into itself**, except `draw_list`, `world_quad` and `world_billboard`, which
-  are valid only during a call. What they collected it draws before the call is counted out, so the textures they name
-  may be the subscriber's own. The world's quads go through the same shaders as the list, with each pixel's view depth
-  tested against `linear_depth`.
-- **Once a frame, outside any moment, the service frees the slot of any subscriber whose module is gone** without
-  unsubscribing, so it never calls into freed memory.
+  callback, then wait for the count to drop to zero. You can unload as soon as `unsubscribe()` returns.
+- **Every pointer in the Moment is valid only during your callback.** `camera`, `map`, `mumble_link`, `draw_list`,
+  `world_quad` and `world_billboard` point into the service.
+- **The service draws what you collected before it counts your call out.** So the textures you pass may be your own.
+  World quads go through the same shaders as the draw list. They test each pixel's view depth against `linear_depth`.
+- **Once a frame, outside any moment, the service frees the slot of any subscriber that unloaded without
+  unsubscribing.** So it never calls into freed memory.
 
 ## One follower of the frame at a time
 
-Following the frame means detouring the game's D3D11 calls to find where each moment falls, and two addons doing it at
-once would each read the other's drawing as the game's frame moving. Community Challenge Mode follows the frame itself
-while the service is not there, and hands it over when the service comes. The two agree on who follows through a
-mapping of their own, outside this header: a subscriber has no part in it.
+To follow the frame, the service detours the game's D3D11 calls to find where each moment falls. If two addons did it
+at once, each would read the other's drawing as the game's frame moving.
+
+Community Challenge Mode follows the frame while the service is not loaded. It hands over when the service loads. The
+two agree on who follows through a separate mapping, outside `good_render.h`. You take no part in it.
