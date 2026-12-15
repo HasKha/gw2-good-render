@@ -76,11 +76,14 @@ public:
 
     // Draws a ring of `radius` around `centre`, `thickness` across, in `rgba`. Distances are in MumbleLink's metres.
     // Call it from your callback at a world moment, up to MOMENT_WORLD_FINISHED. At MOMENT_AFTER_DECALS it goes over
-    // the game's telegraphs and under water and effects. It draws nothing without a camera or the scene's depth.
+    // the game's telegraphs and under water and effects. It draws nothing without a camera or the scene's depth, nor
+    // before create() has succeeded (raster_state is the last it makes): an addon loaded mid-frame sees that frame's
+    // moments first.
     void draw(const good_render::Moment& moment, const float centre[3], float radius, float thickness,
               const float rgba[4]) {
         const good_render::Camera* camera = moment.camera;
-        if (camera == nullptr || moment.linear_depth == nullptr || moment.moment > good_render::MOMENT_WORLD_FINISHED) {
+        if (raster_state == nullptr || camera == nullptr || moment.linear_depth == nullptr ||
+            moment.moment > good_render::MOMENT_WORLD_FINISHED) {
             return;
         }
         ID3D11DeviceContext* context = moment.context;
