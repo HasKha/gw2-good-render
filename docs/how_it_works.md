@@ -24,7 +24,7 @@ So the subscribers are a table in shared memory. The service calls each one dire
 - **The service counts each call into a slot before it reads the slot's callback.** So `unsubscribe()` can clear the
   callback, then wait for the count to drop to zero. You can unload as soon as `unsubscribe()` returns.
 - **Every pointer in the Moment is valid only during your callback.** `camera`, `map`, `mumble_link`, `draw_list`,
-  `world_quad` and `world_billboard` point into the service.
+  `world_quad`, `world_billboard`, `push_depth` and `pop_depth` point into the service.
 - **The service draws what you collected before it counts your call out.** So the textures you pass may be your own.
   World quads go through the same shaders as the draw list. They test each pixel's view depth against `linear_depth`.
 - **Once a frame, outside any moment, the service frees the slot of any subscriber that unloaded without

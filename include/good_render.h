@@ -53,7 +53,7 @@ enum MomentId : uint32_t {
 struct Camera {
     float position[3];
     float front[3];  // unit length
-    float up[3];     // unit length
+    float up[3];     // unit length, square to front
     float fov;       // vertical, radians
     // The scene's width over its height, as the projection uses it. It differs from the window's when the game
     // renders below the monitor's resolution.
@@ -119,7 +119,7 @@ struct Moment {
     // How many of the bound target's pixels make one window pixel: 1 in the game's UI.
     float pixels_per_window_pixel;
 
-    // The game's immediate context, with the game's targets bound.
+    // The game's immediate context, with the game's targets and state bound.
     // IF YOU CHANGE ANYTHING IN IT, RESTORE IT TO WHAT IT WAS BEFORE RETURNING.
     // The game relies on this state to render. Any change you leave behind breaks its rendering.
     // Never write a target's alpha. In the world, the engine uses it as a per-pixel tag.
@@ -180,7 +180,8 @@ struct Moment {
     // service could not read it.
     const Map* map;
 
-    // linear_depth as a target, to draw into. Null at every moment but WORLD_FINISHED.
+    // linear_depth as a target, to draw into. Null at every moment but WORLD_FINISHED, and there when the service could
+    // not make it.
     // Write a depth nearer than the scene's to hide the game's names, nameplates, health bars and target marker behind
     // it, as terrain does. It also hides the HIDDEN_BEHIND_SCENE quads of every subscriber called after you.
     // - Write values like linear_depth's: view depth over z_far.
@@ -213,7 +214,8 @@ using Callback = void (*)(const Moment* moment);
 //
 // 2: Added `hidden_behind` parameter to `world_quad` and `world_billboard`.
 // 3: Added `map`.
-// 4: Added `linear_depth_target`, `mumble_link`, `push_depth` and `pop_depth`.
+// 4: Added `linear_depth_target`, `mumble_link`, `push_depth` and `pop_depth`. draw_list honours clip rectangles.
+//    Older versions' lists still clip nothing.
 constexpr uint32_t MOMENT_VERSION = 4;
 
 // More slots than there will be addons.
